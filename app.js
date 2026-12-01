@@ -3,8 +3,13 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "1.9.1";
-  const CFG = window.RENKO_CONFIG || {};
+  const APP_VERSION = "1.10.0";
+  // Collegamento Supabase: quello inserito dalla pagina (⚙ Collegamento) ha la precedenza su config.js
+  const CONN_KEY = "renko_conn";
+  const connSaved = (() => { try { return JSON.parse(localStorage.getItem(CONN_KEY) || "null"); } catch { return null; } })();
+  const CFG = { ...(window.RENKO_CONFIG || {}),
+    ...(connSaved?.url && connSaved?.key ? { SUPABASE_URL: connSaved.url, SUPABASE_ANON_KEY: connSaved.key } : {}) };
+  const CONN_FROM_PAGE = !!(connSaved?.url && connSaved?.key);
   console.info("Renko Stats " + APP_VERSION);
   const DEMO = new URLSearchParams(location.search).has("demo") || !CFG.SUPABASE_URL || CFG.SUPABASE_URL.includes("XXXX") || !CFG.SUPABASE_ANON_KEY || CFG.SUPABASE_ANON_KEY.includes("INCOLLA");
   const $ = (s, r = document) => r.querySelector(s);
@@ -1364,12 +1369,52 @@
     render();
   }
 
+  // ---------------------------------------------------------------- collegamento Supabase dalla pagina
+  function connDialog() {
+    const cur = CFG.SUPABASE_URL && !CFG.SUPABASE_URL.includes("XXXX") ? CFG.SUPABASE_URL : "";
+    const curKey = CFG.SUPABASE_ANON_KEY && !CFG.SUPABASE_ANON_KEY.includes("INCOLLA") ? CFG.SUPABASE_ANON_KEY : "";
+    const mask = (k) => k ? k.slice(0, 18) + "…" + k.slice(-4) : "—";
+    openDialog("Collegamento Supabase", `
+      <p class="muted" style="margin-top:0">Indirizzo e chiave pubblica del progetto Supabase (Project Settings → API).
+        Valgono per <b>questo browser / dispositivo</b> e hanno la precedenza su <b>config.js</b>.</p>
+      <p style="font-size:13px">Collegato ora: <b>${esc(cur || "nessuno (modalità demo)")}</b><br>
+        <span class="muted">chiave ${esc(mask(curKey))} · origine: ${CONN_FROM_PAGE ? "inserito da questa pagina" : "config.js"}</span></p>
+      <div class="field"><label for="connUrl">Project URL</label>
+        <input id="connUrl" type="text" inputmode="url" placeholder="https://xxxxxxxx.supabase.co" value="${esc(cur)}" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="connKey">Chiave pubblica (anon / publishable)</label>
+        <input id="connKey" type="text" placeholder="sb_publishable_… oppure eyJ…" value="${esc(curKey)}" autocomplete="off" spellcheck="false"></div>
+      <p class="muted" style="font-size:12px">Non inserire mai la chiave <b>service_role / secret</b>: deve restare solo su Supabase.</p>
+      <div class="toolbar" style="margin-top:12px;gap:8px;display:flex;flex-wrap:wrap">
+        <button class="btn primary" id="connSave">Prova e salva</button>
+        ${CONN_FROM_PAGE ? '<button class="btn" id="connReset">Torna a config.js</button>' : ""}
+      </div>
+      <div id="connMsg" style="margin-top:10px;font-size:13px"></div>`);
+    const msg = (t, ok) => { $("#connMsg").innerHTML = `<span style="color:var(--${ok ? "good" : "bad"})">${t}</span>`; };
+    on("#connSave", "onclick", async () => {
+      const url = $("#connUrl").value.trim().replace(/\/+$/, ""), key = $("#connKey").value.trim();
+      if (!/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url) && !/^https:\/\/[^\s/]+$/i.test(url)) return msg("Indirizzo non valido: deve essere tipo https://xxxxxxxx.supabase.co", false);
+      if (key.length < 20) return msg("Chiave troppo corta: copia la chiave pubblica completa", false);
+      if (/service_role|sb_secret_/i.test(key) || /"role"\s*:\s*"service_role"/.test((() => { try { return atob(key.split(".")[1] || ""); } catch { return ""; } })()))
+        return msg("Questa è la chiave SEGRETA (service_role): non va messa nel sito. Usa la chiave anon / publishable.", false);
+      msg("Verifico il collegamento…", true);
+      try {
+        const r = await fetch(url + "/auth/v1/settings", { headers: { apikey: key } });
+        if (!r.ok) throw new Error(r.status === 401 ? "chiave non valida per questo progetto" : "risposta " + r.status);
+        localStorage.setItem(CONN_KEY, JSON.stringify({ url, key }));
+        msg("✓ Collegato. Ricarico la pagina…", true);
+        setTimeout(() => { location.href = location.pathname; }, 700);
+      } catch (e) { msg("Collegamento non riuscito: " + esc(e.message || String(e)), false); }
+    });
+    on("#connReset", "onclick", () => { localStorage.removeItem(CONN_KEY); location.href = location.pathname; });
+  }
+
   async function init() {
     const th = store.get("theme", null);
     if (th) document.documentElement.dataset.theme = th;
     bindUi();
     $("#appVersion").textContent = "Renko Stats v" + APP_VERSION;
     if (DEMO) $("#demoBanner").classList.remove("hidden");
+    on("#connBtn", "onclick", connDialog); on("#connBtnTop", "onclick", connDialog); on("#demoConn", "onclick", connDialog);
 
     // Link di reset password / invito: chiede la nuova password
     if (!DEMO && /type=(recovery|invite)/.test(location.hash)) {

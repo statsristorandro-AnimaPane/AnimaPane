@@ -1,12 +1,10 @@
 // =====================================================================
-// CONFIGURAZIONE DEL SITO — da compilare con i dati del TUO progetto Supabase
-// Supabase → Project Settings → API (oppure "Connect"):
-//   SUPABASE_URL      = Project URL            (es. https://abcdefghijkl.supabase.co)
-//   SUPABASE_ANON_KEY = chiave pubblica "anon" / "publishable" (sb_publishable_… oppure eyJ…)
+// CONFIGURAZIONE DEL SITO — Anima di Pane
+// Supabase → Project Settings → API: Project URL + chiave pubblica (anon / publishable).
 // La chiave pubblica può stare nel browser: i dati sono protetti dalle regole RLS del database.
-// Finché i valori restano quelli di esempio il sito si apre in MODALITÀ DEMO con dati finti.
+// Si può cambiare anche dalla pagina: pulsante "⚙ Collegamento Supabase" (vale per quel browser).
 // =====================================================================
 window.RENKO_CONFIG = {
-  SUPABASE_URL: "https://XXXX.supabase.co",
-  SUPABASE_ANON_KEY: "INCOLLA_QUI_LA_ANON_KEY",
+  SUPABASE_URL: "https://anmqxqevchyrtsmkysvs.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_pTZSwsQ9rfaeAM25PrrrXA_vG3lsMb1",
 };

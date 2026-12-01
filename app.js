@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "1.10.0";
+  const APP_VERSION = "1.10.1";
   // Collegamento Supabase: quello inserito dalla pagina (⚙ Collegamento) ha la precedenza su config.js
   const CONN_KEY = "renko_conn";
   const connSaved = (() => { try { return JSON.parse(localStorage.getItem(CONN_KEY) || "null"); } catch { return null; } })();
@@ -186,6 +186,7 @@
     store.set("preset", p);
   }
   function rangeText() {
+    if (!S.from || !S.to) return "";
     if (S.from === S.to) return fmtDay(S.from, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     return `${fmtDay(S.from, { day: "numeric", month: "short", year: "numeric" })} – ${fmtDay(S.to, { day: "numeric", month: "short", year: "numeric" })}`;
   }
@@ -1272,6 +1273,7 @@
 
   async function updateSyncInfo() {
     const el = $("#syncInfo");
+    if (!S.storeId) { el.className = "pill hidden"; el.textContent = ""; return; }
     try {
       const devs = (await api.devices()).filter((d) => d.store_id === S.storeId && d.enabled);
       if (!devs.length) { el.className = "pill warn"; el.innerHTML = `<span class="dot"></span>nessuno spooler`; return; }

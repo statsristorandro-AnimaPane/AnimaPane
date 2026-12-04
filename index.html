@@ -13,10 +13,10 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230f766e'/%3E%3Cpath fill='white' d='M5 18h3v-6H5zm5.5 0h3V6h-3zm5.5 0h3v-9h-3z'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.10.1">
+  <link rel="stylesheet" href="style.css?v=1.11.0">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
-  <script src="config.js?v=1.10.1"></script>
+  <script src="config.js?v=1.11.0"></script>
 </head>
 <body>
   <div id="demoBanner" class="demo-banner hidden">Modalità demo · dati di prova · <a href="#" id="demoConn" style="color:inherit;text-decoration:underline">collega Supabase</a></div>
@@ -60,6 +60,7 @@
         <button class="tab" data-tab="hours">Fasce orarie</button>
         <button class="tab" data-tab="documents">Documenti</button>
         <button class="tab" data-tab="vat">IVA</button>
+        <button class="tab" data-tab="controls">Controllo</button>
         <button class="tab" data-tab="calendar">Calendario</button>
         <button class="tab" data-tab="monitor">Monitoraggio</button>
         <button class="tab hidden" data-tab="admin" id="adminTab">Admin</button>
@@ -95,6 +96,6 @@
 
   <dialog id="dlg"><div class="dlg-head"><span id="dlgTitle"></span><button class="btn small" id="dlgClose">Chiudi</button></div><div class="dlg-body" id="dlgBody"></div></dialog>
 
-  <script src="app.js?v=1.10.1"></script>
+  <script src="app.js?v=1.11.0"></script>
 </body>
 </html>

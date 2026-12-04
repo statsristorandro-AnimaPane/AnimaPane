@@ -206,3 +206,15 @@ dialog iframe { width: 100%; height: 70vh; border: 0; background: #f1f5f9; borde
 
 /* conto alla romana */
 .pill.romana { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* Controllo conti */
+.ctl-th { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.ctl-th input { width: 70px; padding: 5px 8px; }
+.ctl-note { margin-bottom: 12px; font-size: 13px; border-left: 4px solid var(--warn); }
+td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+b.neg { color: var(--bad); }
+.ctl-row td { vertical-align: top; }
+.ctl-row .pill { margin: 1px 0; }
+table.ctl-tl tr.ev-del td { background: color-mix(in srgb, var(--bad) 9%, transparent); }
+table.ctl-tl tr.ev-var td { background: color-mix(in srgb, var(--warn) 10%, transparent); }
+table.ctl-tl tr.ev-close td { background: color-mix(in srgb, var(--accent) 10%, transparent); border-top: 2px solid var(--accent); }

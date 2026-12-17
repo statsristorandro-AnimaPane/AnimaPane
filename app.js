@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "1.13.0";
+  const APP_VERSION = "1.14.0";
   // Collegamento Supabase: quello inserito dalla pagina (⚙ Collegamento) ha la precedenza su config.js
   const CONN_KEY = "renko_conn";
   const connSaved = (() => { try { return JSON.parse(localStorage.getItem(CONN_KEY) || "null"); } catch { return null; } })();
@@ -86,7 +86,12 @@
         if (r.error && /get_tables|schema cache|does not exist/i.test(r.error.message)) throw new Error("Sul database manca l'aggiornamento 1q (tavoli): eseguilo nel SQL Editor di Supabase.");
         return unwrap(r);
       },
-      async tableDetail(id, day, tavolo) { return unwrap(await sb.rpc("get_table_detail", { p_store: id, p_day: day, p_tavolo: tavolo })); },
+      async tableDetail(id, day, tavolo) {
+        const r = await sb.rpc("get_table_detail2", { p_store: id, p_day: day, p_tavolo: tavolo });
+        if (r.error && /get_table_detail2|schema cache|does not exist/i.test(r.error.message))   // senza l'aggiornamento 1r
+          return unwrap(await sb.rpc("get_table_detail", { p_store: id, p_day: day, p_tavolo: tavolo }));
+        return unwrap(r);
+      },
       async devices() { return unwrap(await sb.rpc("get_devices_status")); },
       async syncLog(id) { return unwrap(await sb.from("sync_log").select("*").eq("store_id", id).order("at", { ascending: false }).limit(40)); },
       async emailLog(id) { await sb.rpc("report_refresh_status").catch(() => null); return unwrap(await sb.from("email_log").select("*").eq("store_id", id).order("created_at", { ascending: false }).limit(60)); },
@@ -802,6 +807,13 @@
           case "sospensione": return `<tr class="ev-var"><td class="mono">${when}</td><td></td><td>${esc(e.operatore || "")}</td><td><b>Conto sospeso</b> mov. ${e.nmov} · pagamento registrato: ${esc(e.pagamento || "")}</td><td class="r"><b>${eur(e.importo)}</b></td></tr>`;
           case "sospeso_non_chiuso": case "sparito": case "sospeso": case "annullato":
             return `<tr class="ev-del"><td class="mono">${when}</td><td></td><td>${esc(e.operatore || "")}</td><td><b>${TAV_TIPO[e.tipo]}</b> mov. ${e.nmov}${e.tipo === "sospeso_non_chiuso" || e.tipo === "sparito" ? " · ultimo stato visto, mai diventato scontrino" : ""}${e.non_fiscale ? " · non fiscale" : ""}</td><td class="r"><b>${eur(e.totale)}</b></td></tr>`;
+          case "ev_apertura": return `<tr class="ev-open"><td class="mono">${when}</td><td></td><td></td><td><b>Tavolo aperto</b>${e.coperti ? ` · ${e.coperti} coperti` : ""}</td><td></td></tr>`;
+          case "ev_modifica": return `<tr><td class="mono">${when}</td><td></td><td></td><td>Tavolo modificato${Number(e.importo) !== Number(e.importo_prima) ? ` · conto da ${eur(e.importo_prima || 0)} a <b>${eur(e.importo || 0)}</b>` : ""}${(e.coperti ?? 0) !== (e.coperti_prima ?? 0) ? ` · coperti ${e.coperti_prima ?? 0} → ${e.coperti ?? 0}` : ""}</td><td></td></tr>`;
+          case "ev_liberato": return `<tr class="ev-del"><td class="mono">${when}</td><td></td><td></td><td><b>Tavolo liberato</b> (diventato verde) · prima il conto era ${eur(e.importo_prima || 0)}</td><td></td></tr>`;
+          case "ev_in_modifica": return `<tr><td class="mono">${when}<div class="muted" style="font-size:11px">rilevato</div></td><td></td><td></td><td>Tavolo in modifica / bloccato <span class="muted">(blocco ${e.lock ?? 0}, modifica ${e.inmodifica ?? 0})</span></td><td></td></tr>`;
+          case "ev_ricconto": return `<tr><td class="mono">${when}</td><td></td><td></td><td>Richiesta conto / preconto <span class="muted">(${e.prima ?? 0} → ${e.dopo ?? 0})</span></td><td></td></tr>`;
+          case "ev_cambio_prezzo": return `<tr class="ev-var"><td class="mono">${when}<div class="muted" style="font-size:11px">rilevato</div></td><td>${dispPill(e.dispositivo)}</td><td>${esc(e.cameriere || "")}</td><td><b>Cambio prezzo</b> ${esc(e.descrizione)}: ${eur(e.prezzo_prima)} → <b>${eur(e.prezzo)}</b>${e.comandato ? ` <span class="muted">(battuto alle ${hm(e.comandato)})</span>` : ""}</td><td class="r">${eur(Number(e.importo) - Number(e.importo_prima))}</td></tr>`;
+          case "ev_cambio_qta": return `<tr class="ev-var"><td class="mono">${when}<div class="muted" style="font-size:11px">rilevato</div></td><td>${dispPill(e.dispositivo)}</td><td>${esc(e.cameriere || "")}</td><td><b>Cambio quantità</b> ${esc(e.descrizione)}: ${num(e.qta_prima, 3)} → <b>${num(e.qta, 3)}</b>${e.comandato ? ` <span class="muted">(battuto alle ${hm(e.comandato)})</span>` : ""}</td><td class="r">${eur(Number(e.importo) - Number(e.importo_prima))}</td></tr>`;
           case "scontrino": return `<tr class="ev-close"><td class="mono">${when}</td><td></td><td>${esc(e.operatore || "")}</td><td><b>Scontrino</b> ${e.non_fiscale ? '<span class="pill">non fiscale</span>' : `doc. ${e.n_doc || "—"}`} <span class="muted">${esc(e.pagamenti || "")}</span></td><td class="r"><b>${eur(e.totale)}</b></td></tr>`;
           case "romana": return `<tr class="ev-close"><td class="mono">${when}${e.fine ? `<div class="muted" style="font-size:11px">→ ${hm(e.fine)}</div>` : ""}</td><td></td><td>${esc(e.operatore || "")}</td>
               <td><b>Conto alla romana</b> · ${e.n_quote} quote${e.n_nf ? ` · <span style="color:var(--bad)">${e.n_nf} non fiscale (${eur(e.tot_nf)})</span>` : ""}
@@ -814,7 +826,7 @@
         <div style="margin-bottom:10px">${segPills(t.segnalazioni)}</div>
         <b>Conti del tavolo</b>
         <div class="table-wrap" style="margin:6px 0 14px"><table class="data"><thead><tr><th>Mov.</th><th>Tipo</th><th>Prima comanda</th><th>Chiusura</th><th class="r">Totale</th><th>Operatore</th><th class="r">Righe</th></tr></thead><tbody>${movRows}</tbody></table></div>
-        <b>Cronologia</b>
+        <b>Cronologia</b> <span class="muted" style="font-size:12px">· orari esatti di RistorAndro; "rilevato" = ora del giro dello spooler che ha notato la modifica</span>
         <div class="table-wrap" style="margin-top:6px"><table class="data ctl-tl"><thead><tr><th>Ora</th><th>Da</th><th>Chi</th><th>Evento</th><th class="r">Importo</th></tr></thead><tbody>${ev.map(row).join("") || '<tr><td colspan="5" class="muted">Nessun evento</td></tr>'}</tbody></table></div>
         ${c && (c.righe || []).length ? `<div style="margin-top:14px"><b>Conto sospeso contro conto ribattuto</b> <span class="muted">· prodotti diversi</span>
           <div class="table-wrap" style="margin-top:6px"><table class="data"><thead><tr><th>Prodotto</th><th class="r">Nel sospeso</th><th class="r">Ribattuti</th><th class="r">Valore mancante</th></tr></thead><tbody>

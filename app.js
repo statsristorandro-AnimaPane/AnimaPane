@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "1.14.1";
+  const APP_VERSION = "1.15.0";
   // Collegamento Supabase: quello inserito dalla pagina (⚙ Collegamento) ha la precedenza su config.js
   const CONN_KEY = "renko_conn";
   const connSaved = (() => { try { return JSON.parse(localStorage.getItem(CONN_KEY) || "null"); } catch { return null; } })();
@@ -76,17 +76,21 @@
       async vatDaily(id, from, to) { return unwrap(await sb.rpc("get_vat_daily", { p_store: id, p_from: from, p_to: to })); },
       async documentDetail(id, nmov, day) { return unwrap(await sb.rpc("get_document_detail", { p_store: id, p_nmov: nmov, p_day: day })); },
       async controls(id, from, to, pctv, min) {
-        const r = await sb.rpc("get_controls", { p_store: id, p_from: from, p_to: to, p_pct: pctv, p_min: min });
+        let r = await sb.rpc("get_controls2", { p_store: id, p_from: from, p_to: to, p_pct: pctv, p_min: min });
+        if (r.error && /get_controls2|schema cache/i.test(r.error.message)) r = await sb.rpc("get_controls", { p_store: id, p_from: from, p_to: to, p_pct: pctv, p_min: min });
         if (r.error && /get_controls|schema cache|does not exist/i.test(r.error.message)) throw new Error("Sul database manca l'aggiornamento 1o (controllo conti): eseguilo nel SQL Editor di Supabase.");
         return unwrap(r);
       },
       async controlDetail(id, nmov, day) { return unwrap(await sb.rpc("get_control_detail", { p_store: id, p_nmov: nmov, p_day: day })); },
       async tables(id, day) {
-        const r = await sb.rpc("get_tables", { p_store: id, p_day: day });
+        let r = await sb.rpc("get_tables2", { p_store: id, p_day: day });
+        if (r.error && /get_tables2|schema cache/i.test(r.error.message)) r = await sb.rpc("get_tables", { p_store: id, p_day: day });
         if (r.error && /get_tables|schema cache|does not exist/i.test(r.error.message)) throw new Error("Sul database manca l'aggiornamento 1q (tavoli): eseguilo nel SQL Editor di Supabase.");
         return unwrap(r);
       },
       async tableDetail(id, day, tavolo) {
+        const r3 = await sb.rpc("get_table_detail3", { p_store: id, p_day: day, p_tavolo: tavolo });
+        if (!(r3.error && /get_table_detail3|schema cache/i.test(r3.error.message))) return unwrap(r3);
         const r = await sb.rpc("get_table_detail2", { p_store: id, p_day: day, p_tavolo: tavolo });
         if (r.error && /get_table_detail2|schema cache|does not exist/i.test(r.error.message))   // senza l'aggiornamento 1r
           return unwrap(await sb.rpc("get_table_detail", { p_store: id, p_day: day, p_tavolo: tavolo }));
@@ -630,14 +634,14 @@
       sections: [
         { name: "Conti da controllare", cols: ["Giorno", "Tavolo", "Mov.", "N. doc.", "Operatore", "Comande", "Eliminazioni", "Chiusura", "Conto", "Tolto", "di cui in comanda", "Sconti", "Motivi"],
           eur: [8, 9, 10, 11], print: [0, 1, 7, 8, 9, 12], printMax: 150,
-          rows: rows.map((c) => [dmy(c.dkey), c.tavolo || "banco", c.nmov, c.n_doc || "", c.operatore || "", span(c.prima_comanda, c.ultima_comanda), span(c.prima_elim, c.ultima_elim),
+          rows: rows.map((c) => [dmy(c.dkey), c.tavolo_nome || c.tavolo || "banco", c.nmov, c.n_doc || "", c.operatore || "", span(c.prima_comanda, c.ultima_comanda), span(c.prima_elim, c.ultima_elim),
             c.tipo === "annullato" ? "annullato" : hm(c.chiusura), Number(c.totale), tolto(c), Number(c.elim_stampati), Number(c.sconti) + Number(c.ribasso), ctlMotiviTxt(c)]) },
         { name: "Eliminazioni per ora", cols: ["Ora", "Righe", "Importo", "di cui in comanda"], eur: [2, 3], rows: (data.by_hour || []).map((h) => [`${h.ora}:00`, h.n, h.tot, h.stampati]) },
         { name: "Eliminazioni per operatore", cols: ["Operatore", "Righe", "Importo"], eur: [2], rows: (data.by_operator || []).map((o) => [o.operatore, o.n, o.tot]) },
       ] });
     const maxH = Math.max(1, ...(data.by_hour || []).map((h) => Number(h.tot)));
     const body = rows.map((c, i) => `<tr class="doc-row ctl-row" data-i="${i}">
-        <td>${dmy(c.dkey)}</td><td class="r"><b>${c.tavolo || '<span class="muted">banco</span>'}</b></td>
+        <td>${dmy(c.dkey)}</td><td class="r"><b>${c.tavolo_nome ? esc(c.tavolo_nome) : c.tavolo || '<span class="muted">banco</span>'}</b></td>
         <td class="muted">${c.tipo === "annullato" ? `mov. ${c.nmov}` : `doc. ${c.n_doc || "—"}`}<br><span style="font-size:11px">${esc(c.operatore || "")}</span></td>
         <td class="mono">${span(c.prima_comanda, c.ultima_comanda) || '<span class="muted">—</span>'}</td>
         <td class="mono">${c.elim_n ? `${span(c.prima_elim, c.ultima_elim)}${c.n_var ? `<br><span class="muted" style="font-size:11px">+ ${c.n_var} variaz.</span>` : ""}` : c.n_var ? `<span class="muted">${c.n_var} variaz.</span>` : '<span class="muted">—</span>'}</td>
@@ -703,7 +707,7 @@
       };
       const elim = ev.filter((e) => e.tipo === "eliminato"), sumE = elim.reduce((a, e) => a + Number(e.importo), 0);
       const sumP = elim.filter((e) => e.stampato).reduce((a, e) => a + Number(e.importo), 0);
-      openDialog(`${(h.tavolo || c.tavolo) ? "Tavolo " + (h.tavolo || c.tavolo) : "Banco"} · ${h.annullato ? "annullato" : "documento " + (h.n_doc || "—")} · ${fmtDay(c.dkey, { weekday: "short", day: "numeric", month: "long" })}`, `
+      openDialog(`${c.tavolo_nome || ((h.tavolo || c.tavolo) ? "Tavolo " + (h.tavolo || c.tavolo) : "Banco")} · ${h.annullato ? "annullato" : "documento " + (h.n_doc || "—")} · ${fmtDay(c.dkey, { weekday: "short", day: "numeric", month: "long" })}`, `
         <div style="margin-bottom:10px">${ctlMotivi(c)}</div>
         <dl class="kv" style="margin-bottom:12px"><dt>Movimento</dt><dd>${c.nmov}</dd>
           <dt>Prima comanda</dt><dd>${hms(c.prima_comanda) || '<span class="muted">non registrata</span>'}</dd>
@@ -729,6 +733,7 @@
   const TAV_TIPO = { scontrino: "Scontrino", quota: "Quota romana", romana: "Conto alla romana (articoli)", sospeso: "Sospeso (aperto)",
     sospeso_non_chiuso: "Sospeso mai chiuso", sparito: "Conto sparito", annullato: "Annullato" };
   const tavName = (t) => t ? `Tavolo ${t}` : "Banco";
+  const tavLabel = (t) => t.nome || t.tavolo_nome || tavName(t.tavolo);
   const segPills = (a) => (a || []).map((x) => { const [l, c] = TAV_SEG[x] || [x, ""]; return `<span class="pill ${c}">${l}</span>`; }).join(" ");
   const dispPill = (d) => d ? `<span class="pill ${d === "palmare" ? "dev-palm" : "dev-cassa"}">${d === "palmare" ? "📱 palmare" : "🖥 cassa"}</span>` : "";
 
@@ -745,16 +750,20 @@
       kpi: [["Tavoli serviti", k.tavoli, "n"], ["Conti", k.conti, "n"], ["Incassato", k.inc, "eur"], ["Sospesi mai chiusi", k.snc, "eur"], ["Eliminato", k.elim, "eur"]],
       sections: [{ name: "Tavoli", cols: ["Tavolo", "Conti", "Documenti", "Prima comanda", "Ultima chiusura", "Incassato", "Non fiscale", "Sospeso mai chiuso", "Eliminato", "Righe palmare", "Righe cassa", "Segnalazioni"],
         eur: [5, 6, 7, 8], print: [0, 1, 3, 4, 5, 11],
-        rows: T.map((t) => [tavName(t.tavolo), t.n_conti, t.n_doc, hm(t.prima_comanda), hm(t.ultima_chiusura), Number(t.incassato), Number(t.tot_nf),
+        rows: T.map((t) => [tavLabel(t), t.n_conti, t.n_doc, hm(t.prima_comanda), hm(t.ultima_chiusura), Number(t.incassato), Number(t.tot_nf),
           Number(t.tot_sospeso_non_chiuso), Number(t.eliminati_tot), t.righe_palmare, t.righe_cassa, (t.segnalazioni || []).map((x) => TAV_SEG[x]?.[0] || x).join(", ")]) }] });
-    const rows = T.map((t, i) => `<tr class="doc-row tav-row" data-i="${i}">
-        <td><b>${tavName(t.tavolo)}</b></td>
+    let lastSala = null;
+    const rows = T.map((t, i) => { const sala = t.sala || "";
+      const head = ("sala" in t) && sala !== lastSala ? `<tr class="sala-row"><td colspan="7">${esc(sala || "Senza sala")}</td></tr>` : "";
+      lastSala = sala; const bad = (t.segnalazioni || []).some((x) => TAV_SEG[x]?.[1] === "err");
+      return head + `<tr class="doc-row tav-row${bad ? " tav-alert" : ""}" data-i="${i}">
+        <td><b>${esc(tavLabel(t))}</b>${t.nome && t.tavolo ? ` <span class="muted" style="font-size:11px">(${t.tavolo})</span>` : ""}</td>
         <td class="r">${t.n_conti}${t.n_romana ? ' <span class="pill romana">romana</span>' : ""}<div class="muted" style="font-size:11px">${t.n_doc} doc.</div></td>
         <td class="mono">${hm(t.prima_comanda) || "—"} → ${hm(t.ultima_chiusura) || "—"}</td>
         <td class="r"><b>${eur(t.incassato)}</b>${Number(t.tot_nf) ? `<div class="muted" style="font-size:11px">di cui NF ${eur(t.tot_nf)}</div>` : ""}${Number(t.tot_sospeso_non_chiuso) ? `<div style="font-size:11px;color:var(--bad)">sospeso ${eur(t.tot_sospeso_non_chiuso)}</div>` : ""}</td>
         <td class="r muted">${t.righe_palmare || t.righe_cassa ? `📱 ${t.righe_palmare} · 🖥 ${t.righe_cassa}` : "—"}</td>
         <td class="r">${Number(t.eliminati_tot) ? `<span class="neg">${eur(t.eliminati_tot)}</span>` : '<span class="muted">—</span>'}</td>
-        <td>${segPills(t.segnalazioni)}</td></tr>`).join("");
+        <td>${segPills(t.segnalazioni)}</td></tr>`; }).join("");
     const html = `
       <div class="toolbar" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
         <button class="btn small" id="tavPrev">◀</button><input type="date" id="tavDay" value="${day}" max="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}" style="width:auto"><button class="btn small" id="tavNext">▶</button>
@@ -764,12 +773,12 @@
         ${kpi("Tavoli serviti", num(k.tavoli), `<div class="delta flat">${num(k.conti)} conti</div>`, true)}
         ${kpi("Incassato ai tavoli", eur(k.inc), `<div class="delta flat">banco compreso</div>`)}
         ${kpi("Sospesi mai chiusi", eur(k.snc), `<div class="delta ${k.nsnc ? "down" : "flat"}">${k.nsnc == 1 ? "1 conto sparito" : num(k.nsnc) + " conti spariti"} alla chiusura</div>`)}
-        ${kpi("Tavoli da controllare", num(alert.length), `<div class="delta ${alert.length ? "down" : "flat"}">${alert.map((t) => tavName(t.tavolo)).join(", ") || "nessuno"}</div>`)}
+        ${kpi("Tavoli da controllare", num(alert.length), `<div class="delta ${alert.length ? "down" : "flat"}">${alert.map((t) => esc(tavLabel(t))).join(", ") || "nessuno"}</div>`)}
         ${kpi("Eliminato", eur(k.elim), `<div class="delta flat">righe tolte dai tavoli</div>`)}
         ${kpi("Numeri movimento saltati", num((d.numeri_saltati || []).length), `<div class="delta ${(d.numeri_saltati || []).length ? "down" : "flat"}">${(d.numeri_saltati || []).slice(0, 6).join(", ") || "nessuno"}</div>`)}
       </div>
       ${!d.orari_comande ? `<div class="card ctl-note">Gli orari delle comande e il dispositivo (palmare/cassa) arrivano dallo spooler 1.9.2 in poi, mentre la giornata è aperta. I conti sospesi mai chiusi si vedono dai giorni in cui è installato l'aggiornamento 1q.</div>` : ""}
-      ${card(`Tavoli · ${fmtDay(day, { weekday: "long", day: "numeric", month: "long" })}`, "Prima i tavoli con segnalazioni. Tocca un tavolo per la cronologia completa: comande (palmare o cassa, cameriere, ora), eliminazioni, sospensioni, conto alla romana e scontrini.",
+      ${card(`Tavoli · ${fmtDay(day, { weekday: "long", day: "numeric", month: "long" })}`, "Per sala e numero; i tavoli con segnalazioni sono evidenziati. Tocca un tavolo per la cronologia completa: comande (palmare o cassa, cameriere, ora), eliminazioni, sospensioni, conto alla romana e scontrini.",
         T.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Tavolo</th><th class="r">Conti</th><th>Prima comanda → chiusura</th><th class="r">Incassato</th><th class="r">Righe</th><th class="r">Eliminato</th><th>Segnalazioni</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty("Nessun tavolo in questa giornata"))}
       ${(d.numeri_saltati || []).length ? `<div class="muted" style="font-size:12px;margin-top:8px">Numeri di movimento saltati (aperti e poi svuotati, senza righe né scontrino): <b>${d.numeri_saltati.join(", ")}</b></div>` : ""}`;
     return { html, after() {
@@ -830,7 +839,7 @@
         return "";
       };
       const c = d.confronto;
-      openDialog(`${tavName(t.tavolo)} · ${fmtDay(day, { weekday: "short", day: "numeric", month: "long" })}`, `
+      openDialog(`${d.nome || tavLabel(t)}${d.sala ? " · " + d.sala : ""} · ${fmtDay(day, { weekday: "short", day: "numeric", month: "long" })}`, `
         <div style="margin-bottom:10px">${segPills(t.segnalazioni)}</div>
         <b>Conti del tavolo</b>
         <div class="table-wrap" style="margin:6px 0 14px"><table class="data"><thead><tr><th>Mov.</th><th>Tipo</th><th>Prima comanda</th><th>Chiusura</th><th class="r">Totale</th><th>Operatore</th><th class="r">Righe</th></tr></thead><tbody>${movRows}</tbody></table></div>

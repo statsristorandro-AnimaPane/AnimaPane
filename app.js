@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "1.11.0";
+  const APP_VERSION = "1.12.0";
   // Collegamento Supabase: quello inserito dalla pagina (⚙ Collegamento) ha la precedenza su config.js
   const CONN_KEY = "renko_conn";
   const connSaved = (() => { try { return JSON.parse(localStorage.getItem(CONN_KEY) || "null"); } catch { return null; } })();
@@ -97,12 +97,18 @@
       async printEnqueue(store, device, title, payload) { return unwrap(await sb.rpc("print_enqueue", { p_store: store, p_device: device, p_title: title, p_payload: payload })); },
       async printStatus(id) { return unwrap(await sb.from("print_jobs").select("status,error,printed_at").eq("id", id).maybeSingle()); },
       async admin(b) {
+        const need1p = (r) => { if (r.error && /admin_(list_users|create_user|set_user_stores|set_password|delete_user)|schema cache/i.test(r.error.message)) throw new Error("Sul database manca l'aggiornamento 1p (gestione utenti): eseguilo nel SQL Editor di Supabase."); return unwrap(r); };
         switch (b.action) {
           case "list_members": return { members: unwrap(await sb.rpc("admin_list_members", { p_store: b.store_id })) };
           case "create_device": { const r = unwrap(await sb.rpc("admin_create_device", { p_store: b.store_id, p_name: b.name })); return { activation_code: activationCode(r.key, r.store) }; }
           case "regen_device_key": { const r = unwrap(await sb.rpc("admin_regen_device_key", { p_device: b.device_id })); return { activation_code: activationCode(r.key, r.store) }; }
           case "add_member": return unwrap(await sb.rpc("admin_add_member", { p_store: b.store_id, p_email: b.email, p_role: b.role }));
           case "remove_member": unwrap(await sb.rpc("admin_remove_member", { p_store: b.store_id, p_user: b.user_id })); return {};
+          case "list_users": return { users: need1p(await sb.rpc("admin_list_users")) || [] };
+          case "create_user": return need1p(await sb.rpc("admin_create_user", { p_email: b.email, p_password: b.password || "", p_stores: b.stores || [], p_role: b.role || "owner" }));
+          case "set_user_stores": need1p(await sb.rpc("admin_set_user_stores", { p_user: b.user_id, p_stores: b.stores || [], p_role: b.role || "owner" })); return {};
+          case "set_password": need1p(await sb.rpc("admin_set_password", { p_user: b.user_id, p_password: b.password })); return {};
+          case "delete_user": need1p(await sb.rpc("admin_delete_user", { p_user: b.user_id })); return {};
         }
         throw new Error("azione sconosciuta");
       },
@@ -150,7 +156,7 @@
       async printEnqueue(s, d, t, p) { window.__print = p; return 1; },
       async printStatus() { return { status: "done" }; },
       async adminIngest(store, p) { (window.__ingest ||= []).push(p); await new Promise((r) => setTimeout(r, 5)); return {}; },
-      async admin(b) { return b.action === "list_members" ? { members: [{ user_id: "u1", email: "titolare@example.com", role: "owner" }] } : { activation_code: "RS1.eyJ1IjoiaHR0cHM6Ly9kZW1vIiwiayI6ImRlbW8iLCJzIjoiZGVtbyJ9" }; },
+      async admin(b) { if (b.action === "list_users") return { users: [{ user_id: "u1", email: "titolare@example.com", stores: [], confirmed: true }] }; return b.action === "list_members" ? { members: [{ user_id: "u1", email: "titolare@example.com", role: "owner" }] } : { activation_code: "RS1.eyJ1IjoiaHR0cHM6Ly9kZW1vIiwiayI6ImRlbW8iLCJzIjoiZGVtbyJ9" }; },
       async upsertStore(s) { return { ...demoStore, ...s }; }, async deleteStore() {}, async updateDevice() {}, async deleteDevice() {},
     };
   }
@@ -1081,7 +1087,19 @@
   views.admin = async () => {
     if (!S.isAdmin) return empty("Sezione riservata agli amministratori");
     const s = cur();
-    const [devs, mem] = await Promise.all([api.devices(), s ? api.admin({ action: "list_members", store_id: s.id }) : { members: [] }]);
+    const [devs, mem, usr] = await Promise.all([api.devices(), s ? api.admin({ action: "list_members", store_id: s.id }) : { members: [] },
+      api.admin({ action: "list_users" }).catch((e) => ({ users: [], error: e.message }))]);
+    const users = usr.users || [], stores = S.stores || [];
+    const storeChecks = (sel, cls) => stores.map((x) => `<label class="chk"><input type="checkbox" class="${cls}" value="${x.id}" ${sel.includes(x.id) ? "checked" : ""}> ${esc(x.name)}</label>`).join("") || '<span class="muted">Nessun negozio</span>';
+    const userRows = users.map((u) => {
+      const sel = (u.stores || []).map((m) => m.store_id);
+      return `<tr data-uid="${u.user_id}"><td><b>${esc(u.email)}</b>${u.is_me ? ' <span class="pill ok">tu</span>' : ""}
+          <div class="muted" style="font-size:11px">${u.last_sign_in_at ? "ultimo accesso " + new Date(u.last_sign_in_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" }) : "mai entrato"}${u.confirmed ? "" : " · email non confermata"}</div></td>
+        <td>${u.is_admin ? '<span class="pill warn">Amministratore: vede tutti i negozi</span>' : `<div class="chks">${storeChecks(sel, "uStore")}</div>`}</td>
+        <td style="text-align:right;white-space:nowrap">${u.is_admin ? "" : `<button class="btn small primary" data-usave>Salva negozi</button>`}
+          <button class="btn small" data-upwd>Password</button>
+          ${u.is_admin || u.is_me ? "" : `<button class="btn small danger" data-udel>Elimina</button>`}</td></tr>`;
+    }).join("");
     const mine = devs.filter((d) => d.store_id === S.storeId);
     const storeForm = (x = {}) => `
       <form class="storeForm" data-id="${x.id || ""}">
@@ -1112,17 +1130,31 @@
           <form id="devForm" class="toolbar" style="margin-top:12px"><input type="text" id="devName" placeholder="Nome (es. Tablet cassa)" style="max-width:240px"><button class="btn primary" type="submit">Crea dispositivo</button></form>`) : ""}
         ${s ? card("Utenti con accesso", "Proprietari e collaboratori che vedono questo negozio", `
           <div class="table-wrap"><table class="data"><thead><tr><th>Email</th><th>Ruolo</th><th></th></tr></thead><tbody>
-          ${(mem.members || []).map((m) => `<tr><td>${esc(m.email)}</td><td>${m.role === "owner" ? "Proprietario" : "Visualizzatore"}</td><td style="text-align:right"><button class="btn small danger" data-delmem="${m.user_id}">Rimuovi</button></td></tr>`).join("") || `<tr><td colspan="3" class="muted">Nessun utente</td></tr>`}
+          ${(mem.members || []).map((m) => `<tr><td>${esc(m.email)}</td><td><select class="memRole" data-email="${esc(m.email)}" style="padding:4px 6px"><option value="owner" ${m.role === "owner" ? "selected" : ""}>Proprietario</option><option value="viewer" ${m.role !== "owner" ? "selected" : ""}>Visualizzatore</option></select></td><td style="text-align:right"><button class="btn small danger" data-delmem="${m.user_id}">Rimuovi</button></td></tr>`).join("") || `<tr><td colspan="3" class="muted">Nessun utente</td></tr>`}
           </tbody></table></div>
           <form id="memForm" style="margin-top:12px">
             <div class="grid cols-2" style="gap:8px">
               <div class="field"><label>Email</label><input type="email" id="memEmail" required></div>
               <div class="field"><label>Ruolo</label><select id="memRole"><option value="owner">Proprietario</option><option value="viewer">Visualizzatore</option></select></div>
             </div>
-            <div class="muted" style="font-size:12px;margin-top:8px">L'utente deve prima registrarsi dalla pagina di accesso con <b>Crea account</b>, poi lo abiliti qui.</div>
+            <div class="muted" style="font-size:12px;margin-top:8px">Per un account che esiste già. Per crearne uno nuovo usa <b>Utenti</b> qui sotto.</div>
             <div class="toolbar" style="margin-top:10px"><button class="btn primary" type="submit">Aggiungi utente</button></div>
           </form>`) : ""}
       </div>
+      <div style="margin-top:12px">${card("Utenti", "Crea gli account e scegli quali negozi vede ciascuno. Ogni utente vede solo i negozi spuntati; l'amministratore li vede tutti.", `
+        ${usr.error ? `<div class="pill err" style="margin-bottom:10px">${esc(usr.error)}</div>` : ""}
+        <div class="table-wrap"><table class="data users"><thead><tr><th>Account</th><th>Negozi visibili</th><th></th></tr></thead><tbody>
+          ${userRows || '<tr><td colspan="3" class="muted">Nessun utente</td></tr>'}</tbody></table></div>
+        <form id="newUser" style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+          <b>Nuovo utente</b>
+          <div class="grid cols-2" style="gap:8px;margin-top:8px">
+            <div class="field"><label>Email</label><input type="email" id="nuEmail" required autocomplete="off"></div>
+            <div class="field"><label>Password (min. 6 caratteri)</label><input type="text" id="nuPwd" required minlength="6" autocomplete="new-password"></div>
+          </div>
+          <div class="field" style="margin-top:8px"><label>Negozi visibili</label><div class="chks">${storeChecks(s ? [s.id] : [], "nuStore")}</div></div>
+          <div class="muted" style="font-size:12px;margin-top:6px">L'account è subito attivo, senza mail di conferma: comunica tu email e password al cliente.</div>
+          <div class="toolbar" style="margin-top:10px"><button class="btn primary" type="submit">Crea utente</button></div>
+        </form>`)}</div>
       ${s ? `<div style="margin-top:12px">${card(`Importa storico in "${esc(s.name)}"`, "Carica le vendite passate direttamente dai file di RistorAndro. Si può ripetere: non crea doppioni.", `
         <div class="grid cols-2" style="gap:8px">
           <div class="field"><label>Venduto.db (vendite) — obbligatorio</label><input type="file" id="impVen" accept=".db,.db3,.sqlite"></div>
@@ -1168,6 +1200,33 @@
       $$("[data-toggle]").forEach((b) => b.onclick = async () => { try { await api.updateDevice(b.dataset.toggle, { enabled: b.dataset.en !== "true" }); render(); } catch (err) { toast(err.message); } });
       $$("[data-deldev]").forEach((b) => b.onclick = async () => { if (!confirm("Eliminare il dispositivo?")) return; try { await api.deleteDevice(b.dataset.deldev); render(); } catch (err) { toast(err.message); } });
       $$("[data-delmem]").forEach((b) => b.onclick = async () => { if (!confirm("Rimuovere l'accesso?")) return; try { await api.admin({ action: "remove_member", store_id: s.id, user_id: b.dataset.delmem }); render(); } catch (err) { toast(err.message); } });
+      $$(".memRole").forEach((sel) => sel.onchange = async () => {
+        try { await api.admin({ action: "add_member", store_id: s.id, email: sel.dataset.email, role: sel.value }); toast("Ruolo aggiornato"); } catch (err) { toast(err.message); }
+      });
+      $$("tr[data-uid]").forEach((tr) => {
+        const uid = tr.dataset.uid, email = tr.querySelector("b").textContent;
+        const save = tr.querySelector("[data-usave]"), pwd = tr.querySelector("[data-upwd]"), del = tr.querySelector("[data-udel]");
+        save && (save.onclick = async () => {
+          const ids = [...tr.querySelectorAll(".uStore:checked")].map((c) => c.value);
+          try { await api.admin({ action: "set_user_stores", user_id: uid, stores: ids }); toast(`Negozi di ${email} aggiornati`); render(); } catch (err) { toast(err.message); }
+        });
+        pwd.onclick = async () => {
+          const p = prompt(`Nuova password per ${email} (almeno 6 caratteri)`); if (p == null) return;
+          try { await api.admin({ action: "set_password", user_id: uid, password: p }); toast("Password cambiata"); } catch (err) { toast(err.message); }
+        };
+        del && (del.onclick = async () => {
+          if (!confirm(`Eliminare definitivamente l'account ${email}? Non potrà più entrare.`)) return;
+          try { await api.admin({ action: "delete_user", user_id: uid }); toast("Account eliminato"); render(); } catch (err) { toast(err.message); }
+        });
+      });
+      $("#newUser") && ($("#newUser").onsubmit = async (e) => {
+        e.preventDefault();
+        const ids = [...$$(".nuStore:checked")].map((c) => c.value);
+        try {
+          const r = await api.admin({ action: "create_user", email: $("#nuEmail").value, password: $("#nuPwd").value, stores: ids });
+          toast(r.created ? "Utente creato" : "Utente già esistente: negozi aggiunti e password aggiornata"); render();
+        } catch (err) { toast(err.message); }
+      });
       $("#memForm") && ($("#memForm").onsubmit = async (e) => {
         e.preventDefault();
         try {

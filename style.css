@@ -218,3 +218,9 @@ b.neg { color: var(--bad); }
 table.ctl-tl tr.ev-del td { background: color-mix(in srgb, var(--bad) 9%, transparent); }
 table.ctl-tl tr.ev-var td { background: color-mix(in srgb, var(--warn) 10%, transparent); }
 table.ctl-tl tr.ev-close td { background: color-mix(in srgb, var(--accent) 10%, transparent); border-top: 2px solid var(--accent); }
+
+/* Admin: utenti */
+.chks { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.chk input { width: auto; margin: 0; }
+table.users td { vertical-align: top; }

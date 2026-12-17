@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "1.14.0";
+  const APP_VERSION = "1.14.1";
   // Collegamento Supabase: quello inserito dalla pagina (⚙ Collegamento) ha la precedenza su config.js
   const CONN_KEY = "renko_conn";
   const connSaved = (() => { try { return JSON.parse(localStorage.getItem(CONN_KEY) || "null"); } catch { return null; } })();
@@ -757,7 +757,7 @@
         <td>${segPills(t.segnalazioni)}</td></tr>`).join("");
     const html = `
       <div class="toolbar" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
-        <button class="btn small" id="tavPrev">◀</button><input type="date" id="tavDay" value="${day}" min="${S.from}" max="${S.to}" style="width:auto"><button class="btn small" id="tavNext">▶</button>
+        <button class="btn small" id="tavPrev">◀</button><input type="date" id="tavDay" value="${day}" max="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}" style="width:auto"><button class="btn small" id="tavNext">▶</button>
         <span class="muted" style="font-size:12px">giornata dalle ${hm(d.from)} alle ${hm(d.to)} del giorno dopo</span>
       </div>
       <div class="grid kpis">
@@ -773,7 +773,15 @@
         T.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Tavolo</th><th class="r">Conti</th><th>Prima comanda → chiusura</th><th class="r">Incassato</th><th class="r">Righe</th><th class="r">Eliminato</th><th>Segnalazioni</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty("Nessun tavolo in questa giornata"))}
       ${(d.numeri_saltati || []).length ? `<div class="muted" style="font-size:12px;margin-top:8px">Numeri di movimento saltati (aperti e poi svuotati, senza righe né scontrino): <b>${d.numeri_saltati.join(", ")}</b></div>` : ""}`;
     return { html, after() {
-      const go = (v) => { if (!v) return; S.tavDay = v < S.from ? S.from : v > S.to ? S.to : v; render(); };
+      // Il giorno dei tavoli può uscire dal periodo scelto in alto: in quel caso il periodo diventa quel giorno
+      const go = (v) => {
+        if (!v) return;
+        const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+        if (v > today) v = today;
+        S.tavDay = v;
+        if (v < S.from || v > S.to) { S.from = S.to = v; S.preset = ""; S.calMonth = null; }
+        render();
+      };
       $("#tavDay").onchange = (e) => go(e.target.value);
       const shift = (n) => { const x = new Date(day + "T12:00:00"); x.setDate(x.getDate() + n); go(x.toISOString().slice(0, 10)); };
       $("#tavPrev").onclick = () => shift(-1); $("#tavNext").onclick = () => shift(1);

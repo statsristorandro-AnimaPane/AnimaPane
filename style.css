@@ -224,3 +224,10 @@ table.ctl-tl tr.ev-close td { background: color-mix(in srgb, var(--accent) 10%, 
 .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .chk input { width: auto; margin: 0; }
 table.users td { vertical-align: top; }
+
+/* Tavoli */
+.pill.dev-palm, .pill.dev-cassa { white-space: nowrap; }
+.pill.dev-palm { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.pill.dev-cassa { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.tav-row td { vertical-align: top; }
+span.neg { color: var(--bad); font-weight: 600; }

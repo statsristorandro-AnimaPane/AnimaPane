@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "1.12.0";
+  const APP_VERSION = "1.13.0";
   // Collegamento Supabase: quello inserito dalla pagina (⚙ Collegamento) ha la precedenza su config.js
   const CONN_KEY = "renko_conn";
   const connSaved = (() => { try { return JSON.parse(localStorage.getItem(CONN_KEY) || "null"); } catch { return null; } })();
@@ -81,6 +81,12 @@
         return unwrap(r);
       },
       async controlDetail(id, nmov, day) { return unwrap(await sb.rpc("get_control_detail", { p_store: id, p_nmov: nmov, p_day: day })); },
+      async tables(id, day) {
+        const r = await sb.rpc("get_tables", { p_store: id, p_day: day });
+        if (r.error && /get_tables|schema cache|does not exist/i.test(r.error.message)) throw new Error("Sul database manca l'aggiornamento 1q (tavoli): eseguilo nel SQL Editor di Supabase.");
+        return unwrap(r);
+      },
+      async tableDetail(id, day, tavolo) { return unwrap(await sb.rpc("get_table_detail", { p_store: id, p_day: day, p_tavolo: tavolo })); },
       async devices() { return unwrap(await sb.rpc("get_devices_status")); },
       async syncLog(id) { return unwrap(await sb.from("sync_log").select("*").eq("store_id", id).order("at", { ascending: false }).limit(40)); },
       async emailLog(id) { await sb.rpc("report_refresh_status").catch(() => null); return unwrap(await sb.from("email_log").select("*").eq("store_id", id).order("created_at", { ascending: false }).limit(60)); },
@@ -144,6 +150,8 @@
       async documentDetail() { return { header: {}, lines: [], payments: [] }; },
       async controls() { return { kpi: { conti: 0, casi: 0, orari_comande: 0 }, cases: [], by_hour: [], by_operator: [] }; },
       async controlDetail() { return { header: {}, events: [] }; },
+      async tables() { return { tables: [], numeri_saltati: [], orari_comande: false }; },
+      async tableDetail() { return { movimenti: [], events: [] }; },
       async vatDaily() { await load(); return data.vat || { rows: [], non_fiscale: [], docs: [] }; },
       async devices() {
         return [{ device_id: "d1", store_id: "demo", store_name: demoStore.name, name: "Tablet cassa", enabled: true, last_seen: new Date(Date.now() - 120000).toISOString(),
@@ -703,6 +711,115 @@
         <div class="table-wrap"><table class="data ctl-tl"><thead><tr><th>Ora</th><th>Evento</th><th>Articolo</th><th class="r">Q.tà</th><th class="r">Importo</th><th>Note</th></tr></thead><tbody>
           ${ev.map(row).join("") || `<tr><td colspan="6" class="muted">Nessun evento</td></tr>`}
         </tbody></table></div>`);
+    } catch (e) { toast(e.message); }
+  }
+
+  // Tavoli: cronologia di ogni tavolo della giornata (aperture, comande da palmare/cassa, eliminazioni,
+  // conti sospesi anche mai chiusi, conto alla romana, scontrini)
+  const TAV_SEG = {
+    sospeso_non_chiuso: ["Sospeso mai chiuso", "err"], sparito: ["Conto sparito", "err"], ribattuto: ["Ribattuto da capo", "err"],
+    annullato: ["Tavolo annullato", "err"], eliminati_stampati: ["Eliminati dopo comanda", "warn"],
+    sospeso_aperto: ["Conto sospeso", "warn"], non_fiscale: ["Non fiscale", ""],
+  };
+  const TAV_TIPO = { scontrino: "Scontrino", quota: "Quota romana", romana: "Conto alla romana (articoli)", sospeso: "Sospeso (aperto)",
+    sospeso_non_chiuso: "Sospeso mai chiuso", sparito: "Conto sparito", annullato: "Annullato" };
+  const tavName = (t) => t ? `Tavolo ${t}` : "Banco";
+  const segPills = (a) => (a || []).map((x) => { const [l, c] = TAV_SEG[x] || [x, ""]; return `<span class="pill ${c}">${l}</span>`; }).join(" ");
+  const dispPill = (d) => d ? `<span class="pill ${d === "palmare" ? "dev-palm" : "dev-cassa"}">${d === "palmare" ? "📱 palmare" : "🖥 cassa"}</span>` : "";
+
+  views.tables = async () => {
+    const day = S.tavDay && S.tavDay >= S.from && S.tavDay <= S.to ? S.tavDay : S.to;
+    S.tavDay = day;
+    const d = await api.tables(S.storeId, day);
+    const T = d.tables || [];
+    const alert = T.filter((t) => (t.segnalazioni || []).some((x) => TAV_SEG[x]?.[1] === "err"));
+    const k = { tavoli: T.filter((t) => t.tavolo).length, conti: T.reduce((a, t) => a + t.n_conti, 0),
+      inc: T.reduce((a, t) => a + Number(t.incassato), 0), snc: T.reduce((a, t) => a + Number(t.tot_sospeso_non_chiuso), 0),
+      nsnc: T.reduce((a, t) => a + t.n_sospeso_non_chiuso + t.n_sparito, 0), elim: T.reduce((a, t) => a + Number(t.eliminati_tot), 0) };
+    S.exportSpec = () => ({ title: `Tavoli ${dmy(day)}`, file: `tavoli_${day}`,
+      kpi: [["Tavoli serviti", k.tavoli, "n"], ["Conti", k.conti, "n"], ["Incassato", k.inc, "eur"], ["Sospesi mai chiusi", k.snc, "eur"], ["Eliminato", k.elim, "eur"]],
+      sections: [{ name: "Tavoli", cols: ["Tavolo", "Conti", "Documenti", "Prima comanda", "Ultima chiusura", "Incassato", "Non fiscale", "Sospeso mai chiuso", "Eliminato", "Righe palmare", "Righe cassa", "Segnalazioni"],
+        eur: [5, 6, 7, 8], print: [0, 1, 3, 4, 5, 11],
+        rows: T.map((t) => [tavName(t.tavolo), t.n_conti, t.n_doc, hm(t.prima_comanda), hm(t.ultima_chiusura), Number(t.incassato), Number(t.tot_nf),
+          Number(t.tot_sospeso_non_chiuso), Number(t.eliminati_tot), t.righe_palmare, t.righe_cassa, (t.segnalazioni || []).map((x) => TAV_SEG[x]?.[0] || x).join(", ")]) }] });
+    const rows = T.map((t, i) => `<tr class="doc-row tav-row" data-i="${i}">
+        <td><b>${tavName(t.tavolo)}</b></td>
+        <td class="r">${t.n_conti}${t.n_romana ? ' <span class="pill romana">romana</span>' : ""}<div class="muted" style="font-size:11px">${t.n_doc} doc.</div></td>
+        <td class="mono">${hm(t.prima_comanda) || "—"} → ${hm(t.ultima_chiusura) || "—"}</td>
+        <td class="r"><b>${eur(t.incassato)}</b>${Number(t.tot_nf) ? `<div class="muted" style="font-size:11px">di cui NF ${eur(t.tot_nf)}</div>` : ""}${Number(t.tot_sospeso_non_chiuso) ? `<div style="font-size:11px;color:var(--bad)">sospeso ${eur(t.tot_sospeso_non_chiuso)}</div>` : ""}</td>
+        <td class="r muted">${t.righe_palmare || t.righe_cassa ? `📱 ${t.righe_palmare} · 🖥 ${t.righe_cassa}` : "—"}</td>
+        <td class="r">${Number(t.eliminati_tot) ? `<span class="neg">${eur(t.eliminati_tot)}</span>` : '<span class="muted">—</span>'}</td>
+        <td>${segPills(t.segnalazioni)}</td></tr>`).join("");
+    const html = `
+      <div class="toolbar" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
+        <button class="btn small" id="tavPrev">◀</button><input type="date" id="tavDay" value="${day}" min="${S.from}" max="${S.to}" style="width:auto"><button class="btn small" id="tavNext">▶</button>
+        <span class="muted" style="font-size:12px">giornata dalle ${hm(d.from)} alle ${hm(d.to)} del giorno dopo</span>
+      </div>
+      <div class="grid kpis">
+        ${kpi("Tavoli serviti", num(k.tavoli), `<div class="delta flat">${num(k.conti)} conti</div>`, true)}
+        ${kpi("Incassato ai tavoli", eur(k.inc), `<div class="delta flat">banco compreso</div>`)}
+        ${kpi("Sospesi mai chiusi", eur(k.snc), `<div class="delta ${k.nsnc ? "down" : "flat"}">${k.nsnc == 1 ? "1 conto sparito" : num(k.nsnc) + " conti spariti"} alla chiusura</div>`)}
+        ${kpi("Tavoli da controllare", num(alert.length), `<div class="delta ${alert.length ? "down" : "flat"}">${alert.map((t) => tavName(t.tavolo)).join(", ") || "nessuno"}</div>`)}
+        ${kpi("Eliminato", eur(k.elim), `<div class="delta flat">righe tolte dai tavoli</div>`)}
+        ${kpi("Numeri movimento saltati", num((d.numeri_saltati || []).length), `<div class="delta ${(d.numeri_saltati || []).length ? "down" : "flat"}">${(d.numeri_saltati || []).slice(0, 6).join(", ") || "nessuno"}</div>`)}
+      </div>
+      ${!d.orari_comande ? `<div class="card ctl-note">Gli orari delle comande e il dispositivo (palmare/cassa) arrivano dallo spooler 1.9.2 in poi, mentre la giornata è aperta. I conti sospesi mai chiusi si vedono dai giorni in cui è installato l'aggiornamento 1q.</div>` : ""}
+      ${card(`Tavoli · ${fmtDay(day, { weekday: "long", day: "numeric", month: "long" })}`, "Prima i tavoli con segnalazioni. Tocca un tavolo per la cronologia completa: comande (palmare o cassa, cameriere, ora), eliminazioni, sospensioni, conto alla romana e scontrini.",
+        T.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Tavolo</th><th class="r">Conti</th><th>Prima comanda → chiusura</th><th class="r">Incassato</th><th class="r">Righe</th><th class="r">Eliminato</th><th>Segnalazioni</th></tr></thead><tbody>${rows}</tbody></table></div>` : empty("Nessun tavolo in questa giornata"))}
+      ${(d.numeri_saltati || []).length ? `<div class="muted" style="font-size:12px;margin-top:8px">Numeri di movimento saltati (aperti e poi svuotati, senza righe né scontrino): <b>${d.numeri_saltati.join(", ")}</b></div>` : ""}`;
+    return { html, after() {
+      const go = (v) => { if (!v) return; S.tavDay = v < S.from ? S.from : v > S.to ? S.to : v; render(); };
+      $("#tavDay").onchange = (e) => go(e.target.value);
+      const shift = (n) => { const x = new Date(day + "T12:00:00"); x.setDate(x.getDate() + n); go(x.toISOString().slice(0, 10)); };
+      $("#tavPrev").onclick = () => shift(-1); $("#tavNext").onclick = () => shift(1);
+      $$(".tav-row").forEach((tr) => tr.onclick = () => showTable(day, T[+tr.dataset.i]));
+    } };
+  };
+
+  async function showTable(day, t) {
+    try {
+      const d = await api.tableDetail(S.storeId, day, t.tavolo);
+      const mov = d.movimenti || [], ev = d.events || [];
+      const movList = []; const qg = {};
+      mov.forEach((m) => { if (m.tipo !== "quota") return movList.push(m);
+        const g = qg[m.nmov_cr] || (qg[m.nmov_cr] = { ...m, tipo: "quote", n: 0, totale: 0, nf: 0, chiusura: m.chiusura, fine: m.chiusura, righe_palmare: 0, righe_cassa: 0, nmovs: [] });
+        if (!g.n) movList.push(g);
+        g.n++; g.totale += Number(m.totale); g.nf += m.non_fiscale ? 1 : 0; g.nmovs.push(m.nmov);
+        if (m.chiusura < g.chiusura) g.chiusura = m.chiusura; if (m.chiusura > g.fine) g.fine = m.chiusura; });
+      const movRows = movList.map((m) => m.tipo === "quote" ? `<tr><td>${Math.min(...m.nmovs)}…${Math.max(...m.nmovs)}</td><td>${m.n} quote romana${m.nf ? ` <span class="pill">${m.nf} NF</span>` : ""}</td>
+          <td></td><td class="mono">${hm(m.chiusura)}–${hm(m.fine)}</td><td class="r">${eur(m.totale)}</td><td>${esc(m.operatore || "")}</td><td></td></tr>` : `<tr class="${["sospeso_non_chiuso", "sparito", "annullato"].includes(m.tipo) ? "ev-del" : ""}">
+          <td>${m.nmov}</td><td>${TAV_TIPO[m.tipo] || m.tipo}${m.non_fiscale ? ' <span class="pill">NF</span>' : ""}</td>
+          <td class="mono">${hms(m.prima) || "—"}</td><td class="mono">${m.tipo === "romana" ? "" : hms(m.chiusura) || "—"}</td>
+          <td class="r">${m.totale != null ? eur(m.totale) : ""}</td><td>${esc(m.operatore || "")}${m.n_doc ? ` <span class="muted">doc. ${m.n_doc}</span>` : ""}</td>
+          <td class="r muted">${m.righe_palmare || m.righe_cassa ? `📱 ${m.righe_palmare} · 🖥 ${m.righe_cassa}` : ""}</td></tr>`).join("");
+      const row = (e) => {
+        const when = `<b>${hms(e.ora) || "—"}</b>`;
+        switch (e.tipo) {
+          case "comanda": return `<tr><td class="mono">${when}${e.fine && hm(e.fine) !== hm(e.ora) ? `<div class="muted" style="font-size:11px">→ ${hm(e.fine)}</div>` : ""}</td><td>${dispPill(e.dispositivo)}</td><td>${esc(e.cameriere || "")}</td>
+              <td>Comanda <span class="muted">mov. ${e.nmov} · ${e.righe} righe</span><div style="font-size:12px">${esc(e.articoli || "")}</div></td><td class="r">${Number(e.importo) ? eur(e.importo) : ""}</td></tr>`;
+          case "variazione": return `<tr class="ev-var"><td class="mono">${when}</td><td></td><td></td><td><b>Variata</b> ${esc(e.descrizione)} ${num(e.qta_ini, 3)} → ${num(e.qta, 3)}</td><td class="r">−${eur(e.importo)}</td></tr>`;
+          case "eliminato": return `<tr class="ev-del"><td class="mono">${when}</td><td></td><td>${esc(e.operatore || "")}</td><td><b>Eliminata</b> ${num(e.qta, 3)} ${esc(e.descrizione)} ${e.stampato ? '<span class="pill err">era in comanda</span>' : ""}</td><td class="r">−${eur(e.importo)}</td></tr>`;
+          case "sospensione": return `<tr class="ev-var"><td class="mono">${when}</td><td></td><td>${esc(e.operatore || "")}</td><td><b>Conto sospeso</b> mov. ${e.nmov} · pagamento registrato: ${esc(e.pagamento || "")}</td><td class="r"><b>${eur(e.importo)}</b></td></tr>`;
+          case "sospeso_non_chiuso": case "sparito": case "sospeso": case "annullato":
+            return `<tr class="ev-del"><td class="mono">${when}</td><td></td><td>${esc(e.operatore || "")}</td><td><b>${TAV_TIPO[e.tipo]}</b> mov. ${e.nmov}${e.tipo === "sospeso_non_chiuso" || e.tipo === "sparito" ? " · ultimo stato visto, mai diventato scontrino" : ""}${e.non_fiscale ? " · non fiscale" : ""}</td><td class="r"><b>${eur(e.totale)}</b></td></tr>`;
+          case "scontrino": return `<tr class="ev-close"><td class="mono">${when}</td><td></td><td>${esc(e.operatore || "")}</td><td><b>Scontrino</b> ${e.non_fiscale ? '<span class="pill">non fiscale</span>' : `doc. ${e.n_doc || "—"}`} <span class="muted">${esc(e.pagamenti || "")}</span></td><td class="r"><b>${eur(e.totale)}</b></td></tr>`;
+          case "romana": return `<tr class="ev-close"><td class="mono">${when}${e.fine ? `<div class="muted" style="font-size:11px">→ ${hm(e.fine)}</div>` : ""}</td><td></td><td>${esc(e.operatore || "")}</td>
+              <td><b>Conto alla romana</b> · ${e.n_quote} quote${e.n_nf ? ` · <span style="color:var(--bad)">${e.n_nf} non fiscale (${eur(e.tot_nf)})</span>` : ""}
+              <div class="muted" style="font-size:11px">${(e.quote || []).map((q) => `${hm(q.ora)} ${eur(q.totale)} ${q.non_fiscale ? "NF" : "doc. " + (q.n_doc || "")} ${esc(q.pagamenti || "")}`).join(" · ")}</div></td><td class="r"><b>${eur(e.totale)}</b></td></tr>`;
+        }
+        return "";
+      };
+      const c = d.confronto;
+      openDialog(`${tavName(t.tavolo)} · ${fmtDay(day, { weekday: "short", day: "numeric", month: "long" })}`, `
+        <div style="margin-bottom:10px">${segPills(t.segnalazioni)}</div>
+        <b>Conti del tavolo</b>
+        <div class="table-wrap" style="margin:6px 0 14px"><table class="data"><thead><tr><th>Mov.</th><th>Tipo</th><th>Prima comanda</th><th>Chiusura</th><th class="r">Totale</th><th>Operatore</th><th class="r">Righe</th></tr></thead><tbody>${movRows}</tbody></table></div>
+        <b>Cronologia</b>
+        <div class="table-wrap" style="margin-top:6px"><table class="data ctl-tl"><thead><tr><th>Ora</th><th>Da</th><th>Chi</th><th>Evento</th><th class="r">Importo</th></tr></thead><tbody>${ev.map(row).join("") || '<tr><td colspan="5" class="muted">Nessun evento</td></tr>'}</tbody></table></div>
+        ${c && (c.righe || []).length ? `<div style="margin-top:14px"><b>Conto sospeso contro conto ribattuto</b> <span class="muted">· prodotti diversi</span>
+          <div class="table-wrap" style="margin-top:6px"><table class="data"><thead><tr><th>Prodotto</th><th class="r">Nel sospeso</th><th class="r">Ribattuti</th><th class="r">Valore mancante</th></tr></thead><tbody>
+          ${c.righe.map((r) => `<tr><td>${esc(r.descrizione)}</td><td class="r">${num(r.prima, 3)}</td><td class="r">${num(r.dopo, 3)}</td><td class="r ${Number(r.valore) > 0 ? "neg" : ""}">${Number(r.valore) ? eur(r.valore) : ""}</td></tr>`).join("")}
+          <tr><td colspan="3"><b>Totale</b></td><td class="r"><b class="neg">${eur(c.valore_mancante)}</b></td></tr></tbody></table></div></div>` : ""}`);
     } catch (e) { toast(e.message); }
   }
 
@@ -1429,7 +1546,7 @@
     $$("#presets button").forEach((b) => b.classList.toggle("active", b.dataset.p === S.preset));
     $("#dFrom").value = S.from; $("#dTo").value = S.to;
     $("#rangeLabel").textContent = rangeText();
-    $("#filters").classList.toggle("hidden", !NEEDS_STATS.includes(S.tab) && !["monitor", "documents", "vat", "controls"].includes(S.tab));
+    $("#filters").classList.toggle("hidden", !NEEDS_STATS.includes(S.tab) && !["monitor", "documents", "vat", "controls", "tables"].includes(S.tab));
     S.exportSpec = null;
     $("#exportBtns")?.classList.add("hidden");
     if (!S.storeId) { view.innerHTML = S.isAdmin ? "" : empty("Nessun negozio associato al tuo account. Contatta l'amministratore."); if (!S.isAdmin) return; S.tab = "admin"; }
